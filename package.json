@@ -1,0 +1,16 @@
+{
+  "name": "boardwise-ai",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently \"npm run backend\" \"npm run frontend\" --names \"backend,frontend\" --prefix-colors \"blue,green\"",
+    "backend": "cd backend && .venv\\Scripts\\python.exe -m uvicorn main:app --reload --port 8000",
+    "frontend": "cd frontend && npm run dev",
+    "install:frontend": "cd frontend && npm install",
+    "build": "cd frontend && npm run build",
+    "typecheck": "cd frontend && npm run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

@@ -1,43 +1,92 @@
-# 📝 BoardWise AI: AI Whiteboard Companion
+# BoardWise AI – AI Whiteboard Companion
 
-A Human-AI Interaction (HAI) project. The student uploads a photo of a classroom whiteboard, Google Gemini turns it into
-organized notes, the student **reviews and corrects** them, then asks questions that are answered **from the board**.
+A Human-AI Interaction course project. Upload a photo of a classroom whiteboard; Gemini extracts organized notes; you review and correct them; then ask grounded questions in a chat.
 
-## Run it
+## Prerequisites
 
-```bash
-pip install -r requirements.txt
-# put your key in .env:   GOOGLE_API_KEY=your_key_here
-python -m streamlit run app.py
-python tests/test_parsing.py                   # optional: unit tests, no API calls
+- **Node 20+** – https://nodejs.org
+- **Python 3.10+** – https://python.org
+
+---
+
+## Quick start
+
+### 1. Add your API key
+
+Open **`backend/.env`** and replace `PASTE_YOUR_KEY_HERE` with your key from https://aistudio.google.com/app/apikey:
+
+```
+GOOGLE_API_KEY=AIzaSy…your_key_here
 ```
 
-## One-page flow
-1. **Upload**: drop a whiteboard photo; "What it does well / Where it struggles" is shown first.
-2. **Extract**: live progress checklist while Gemini reads the board.
-3. **Review**: photo on the left; **Notes** | **Q&A** switch on the right. Flagged items are amber with a *Why flagged* reason.
-   Tick *I checked this against the board* to confirm (green). **Save notes** locks in the ground truth.
-4. **Ask**: suggested questions + free chat. Each answer has a confidence label, *Why this answer?* (evidence + steps) and *How to verify*.
-5. **Export** the notes as Markdown at any time.
+### 2. Create a Python virtual environment and install backend dependencies
 
-## Models
-Google retires models often (`gemini-2.0-flash` was shut down in June 2026, `gemini-2.5-flash` is being retired).
-The app therefore asks your API key which models it can use and tries, in order: `GEMINI_MODEL` from `.env`, then
-`MODEL_CANDIDATES` in `config.py` (currently `gemini-3.6-flash` first). If a model fails with *not found*, *quota* or
-*busy*, it automatically tries the next one. To force one model, add `GEMINI_MODEL=...` to `.env`.
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
 
-## HAI concepts → where they are in the app
-| Concept (lecture) | Implementation |
-| :-- | :-- |
-| Setting expectations (L11) | Capabilities / limitations cards and photo tips before upload; "What this AI can't do" in the sidebar |
-| Calibrated trust (L6) | High/Medium/Low labels; nothing is pre-confirmed; green check only after the student confirms |
-| Human-in-the-loop & correction (L4, L8) | Every note is editable; saved notes are the ground truth for Q&A |
-| Communicating uncertainty (L7) | Amber flagged items, *Why flagged*, board legibility, unclear regions, "not on the board" and "low confidence" banners |
-| Explanations (L12) | *Why this answer?*: evidence + reasoning steps, plus *How to verify* |
-| Mixed initiative (L4) | AI proposes starter questions from the board content |
-| Error recovery (L7) | Friendly errors with a next step (bad key, wrong model, quota, busy, unreadable file); failed questions can simply be asked again |
-| Accurate mental model (L5) | States it is an AI, neutral tone, no simulated emotions |
+### 3. Install frontend dependencies
 
-## Files
-`app.py` UI & entry point · `gemini_service.py` Gemini calls, model selection, error handling · `schemas.py` structured output ·
-`styles.py` CSS · `config.py` settings and HAI text · `tests/` unit tests
+```powershell
+cd ..\frontend
+npm install
+```
+
+### 4. Start both servers with one command
+
+From the **project root** (`AI_Whiteboard_Assistant/`):
+
+```powershell
+npm install          # installs concurrently
+npm run dev          # starts backend on :8000 and frontend on :5173
+```
+
+Then open **http://localhost:5173** in your browser.
+
+---
+
+## Project structure
+
+```
+AI_Whiteboard_Assistant/
+├── backend/
+│   ├── main.py           ← FastAPI app (all Gemini calls here)
+│   ├── gemini_service.py ← extraction + Q&A logic
+│   ├── schemas.py        ← Pydantic models
+│   ├── config.py         ← model auto-discovery, env loading
+│   ├── requirements.txt
+│   ├── .env              ← your API key (never commit this)
+│   └── tests/
+│       └── test_backend.py
+├── frontend/
+│   └── src/
+│       ├── App.tsx
+│       ├── components/   ← UploadScreen, NotesScreen, QAScreen, etc.
+│       ├── api/client.ts ← typed API calls
+│       ├── types/        ← shared TypeScript types
+│       └── lib/utils.ts
+├── legacy_streamlit/     ← original Streamlit version (not deleted)
+├── package.json          ← root scripts (npm run dev)
+└── README.md
+```
+
+---
+
+## Running tests
+
+```powershell
+cd backend
+.venv\Scripts\activate
+pytest tests/ -v
+```
+
+---
+
+## Security notes
+
+- The API key **never** reaches the browser. All Gemini calls go through the FastAPI backend.
+- `backend/.env` is listed in `.gitignore` and must never be committed.
+- Uploaded images are held in memory only during the request; nothing is written to disk.
