@@ -3,6 +3,7 @@ Reused from the Streamlit version with adaptations for the FastAPI backend.
 """
 
 import io
+import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +22,10 @@ _EXCLUDED_WORDS = ("tts", "image", "live", "audio", "embedding", "imagen", "veo"
 
 class GeminiServiceError(RuntimeError):
     """An error whose message is safe and helpful to show directly to the student."""
+
+    def __init__(self, message: str, kind: str = "gemini_error"):
+        super().__init__(message)
+        self.kind = kind
 
 
 # ---------------------------------------------------------------- Image preparation
@@ -80,7 +85,8 @@ def get_genai_client(api_key: str) -> genai.Client:
     if not config.is_api_key_valid(api_key):
         raise GeminiServiceError(
             "The API key is missing or still the placeholder. "
-            "Open backend/.env and set GOOGLE_API_KEY, then restart the backend."
+            "Open backend/.env and set GOOGLE_API_KEY, then restart the backend.",
+            kind="missing_key",
         )
     return genai.Client(api_key=api_key)
 
@@ -112,7 +118,7 @@ def resolve_models(client: genai.Client, api_key: str) -> List[str]:
         return _MODEL_CACHE[api_key]
 
     wanted: List[str] = []
-    preferred = config.get_preferred_model()
+    preferred = os.getenv("GEMINI_MODEL", "").strip() or config.get_preferred_model()
     if preferred:
         wanted.append(_short(preferred))
     wanted += [m for m in config.MODEL_CANDIDATES if m not in wanted]
@@ -127,7 +133,8 @@ def resolve_models(client: genai.Client, api_key: str) -> List[str]:
         if not ordered:
             raise GeminiServiceError(
                 "Your API key can't see any Gemini Flash model. Create a new key at "
-                "aistudio.google.com/app/apikey, or set GEMINI_MODEL in backend/.env to a model you have access to."
+                "aistudio.google.com/app/apikey, or set GEMINI_MODEL in backend/.env to a model you have access to.",
+                kind="model_not_found",
             )
     else:
         ordered = wanted  # listing failed (network/permission) -> just try the configured names
@@ -142,29 +149,24 @@ def _error_code(exc: Exception) -> Optional[int]:
     return code if isinstance(code, int) else None
 
 
-def _friendly_error(exc: Exception) -> str:
-    text = str(exc)
-    low = text.lower()
+def _classify_error(exc: Exception) -> Tuple[str, str]:
+    """Maps an exception to (kind, friendly_message) using status codes and exception types."""
     code = _error_code(exc)
-    if "api key not valid" in low or "api_key_invalid" in low or code in (401, 403) or "permission" in low:
-        return ("Google rejected the API key. Check GOOGLE_API_KEY in backend/.env "
-                "(create a new one at aistudio.google.com/app/apikey) and restart the backend.")
-    if code == 429 or "quota" in low or "resource_exhausted" in low or "rate limit" in low:
-        return "The free-tier quota or rate limit was reached. Wait a minute and try again."
-    if code in (500, 502, 503, 504) or "overloaded" in low or "unavailable" in low:
-        return "Google's Gemini service is busy right now. Please try again in a moment."
-    if "timed out" in low or "timeout" in low or "connect" in low or "network" in low:
-        return "Could not reach Google. Check your internet connection and try again."
-    if "safety" in low or "blocked" in low:
-        return "Gemini declined to process this image. Try a different photo of the whiteboard."
-    return f"Gemini request failed: {text[:300]}"
+    text = str(exc).lower()
 
-
-def _is_model_problem(exc: Exception) -> bool:
-    """True when switching to another model could help (not found / quota / overloaded)."""
-    code = _error_code(exc)
-    low = str(exc).lower()
-    return code in (404, 429, 500, 502, 503, 504) or "not found" in low or "no longer available" in low
+    if code in (401, 403) or (code == 400 and "api key not valid" in text):
+        return ("invalid_key", "Google rejected the API key. Check GOOGLE_API_KEY in backend/.env and restart the backend.")
+    if code == 429:
+        return ("quota", "The free-tier quota or rate limit was reached. Wait a minute and try again.")
+    if code in (500, 502, 503, 504):
+        return ("busy", "Google's Gemini service is busy right now. Please try again in a moment.")
+    if code == 404:
+        return ("model_not_found", "The configured Gemini model was not found. Set GEMINI_MODEL to an available model in backend/.env.")
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return ("network", "Could not reach Google. Check your internet connection and try again.")
+    if "safety" in text or "blocked" in text:
+        return ("safety", "Gemini declined to process this image. Try a different photo of the whiteboard.")
+    return ("gemini_error", f"Gemini request failed: {str(exc)[:300]}")
 
 
 def _build_config(model: str, schema, temperature: float, system_instruction: str):
@@ -224,13 +226,18 @@ def _call_gemini(client, api_key, contents, schema, temperature, system_instruct
         raise GeminiServiceError(
             f"None of these Gemini models are available to your API key: {tried}. "
             "Add a line like GEMINI_MODEL=gemini-3.6-flash to backend/.env (see the model list at "
-            "ai.google.dev/gemini-api/docs/models) and restart."
+            "ai.google.dev/gemini-api/docs/models) and restart.",
+            kind="model_not_found",
         )
 
     last_model, last_exc = failures[-1]
     if isinstance(last_exc, ValueError):
-        raise GeminiServiceError("Gemini's answer could not be read as structured notes. Please try again.")
-    raise GeminiServiceError(_friendly_error(last_exc))
+        raise GeminiServiceError(
+            "Gemini's answer could not be read as structured notes. Please try again.",
+            kind="invalid_json",
+        )
+    kind, msg = _classify_error(last_exc)
+    raise GeminiServiceError(msg, kind=kind)
 
 
 # ---------------------------------------------------------------- Extraction
@@ -265,6 +272,7 @@ def answer_whiteboard_question(
     image: Optional[Image.Image],
     api_key: str,
     chat_history: Optional[List[Dict[str, Any]]] = None,
+    image_bytes: Optional[bytes] = None,
 ) -> Tuple[QAOutput, str]:
     """Answers a question using the student's reviewed notes (+ the photo)."""
     client = get_genai_client(api_key)
@@ -278,21 +286,32 @@ def answer_whiteboard_question(
 
     prompt = (
         f"{history_snippet}"
-        "GROUND TRUTH (student-reviewed whiteboard notes; items marked '(unverified)' were not confirmed):\n"
+        "WHITEBOARD NOTES (student-reviewed; items marked '(unverified)' were not confirmed):\n"
         f'"""\n{reviewed_notes_text}\n"""\n\n'
-        f'STUDENT QUESTION: "{question}"\n\n'
-        "STRICT GROUNDING RULES:\n"
-        "1. Base your answer solely on the notes and what is visible in the whiteboard photo.\n"
-        "2. If the question is about something not on the board, set answerable_from_board = false and "
-        "explain what is missing in missing_context. Do NOT guess or use outside facts.\n"
-        "3. Give concrete evidence from the board and 1-3 short reasoning steps.\n"
-        "4. Give a one-line how_to_verify tip pointing to where on the board the student can check this.\n"
-        "5. confidence must be 'High', 'Medium' or 'Low'. Lower it if the evidence is unverified or unclear.\n"
-        "6. Write math in LaTeX between $ signs."
+        f'STUDENT MESSAGE: "{question}"\n\n'
+        "Classify the message into one `response_type` and follow its rules:\n"
+        "1. `smalltalk` (greetings like 'hi'/'hello', 'thanks', or 'what can you do'):\n"
+        "   - Give a friendly 1-2 sentence reply.\n"
+        "   - Set answerable_from_board = true, missing_context = null, evidence = [], reasoning_steps = [], how_to_verify = null.\n"
+        "2. `board` (answerable directly from the whiteboard notes or photo):\n"
+        "   - Answer from the board, citing concrete evidence, 1-3 short reasoning steps, and a one-line how_to_verify tip.\n"
+        "   - Never invent content that is not on the board. If board text is unclear or missing for part of it, say so and lower confidence.\n"
+        "3. `related_concept` (about the board's subject/topic, e.g. 'why are we not using sin here?', but the explanation is not written on the board):\n"
+        "   - ANSWER IT properly using general subject knowledge.\n"
+        "   - Start by stating what the board does show, then give the explanation, clearly distinguishing what is on the board from general knowledge.\n"
+        "   - Set answerable_from_board = false, missing_context = null (or brief note), and use Medium confidence (never High).\n"
+        "4. `off_topic` (completely unrelated to the board's subject, e.g. 'what is the capital of France'):\n"
+        "   - Politely state you can only help with this whiteboard and its topic, and suggest 1-2 relevant questions about the board.\n"
+        "   - Set answerable_from_board = false and confidence = 'Medium' or 'Low'.\n\n"
+        "FORMATTING RULES:\n"
+        "- Confidence must be 'High', 'Medium', or 'Low'. Never use 'High' when the answer is not directly on the board.\n"
+        "- Always write math in LaTeX between $...$ (inline) or $$...$$ (block). NEVER leave bare LaTeX commands like \\omega or \\cos(\\omega t) outside $ signs."
     )
 
     contents: list = []
-    if image is not None:
+    if image_bytes is not None:
+        contents.append(types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"))
+    elif image is not None:
         contents.append(prepare_image_payload(image))
     contents.append(prompt)
 
@@ -342,9 +361,9 @@ def notes_stats(notes: Dict[str, Any]) -> Tuple[int, int, int]:
 
 
 def format_notes_to_markdown(notes: Dict[str, Any], mark_unverified: bool = False) -> str:
-    """Notes as Markdown. With mark_unverified=True, unconfirmed items get an '(unverified)' tag."""
+    """Notes as Markdown. With mark_unverified=True, only Medium/Low unconfirmed items get '(unverified)'."""
     def tag(item):
-        return " *(unverified)*" if mark_unverified and not item.get("is_confirmed") else ""
+        return " *(unverified)*" if mark_unverified and needs_review(item) else ""
 
     lines = [f"# {notes.get('title') or 'Whiteboard Notes'}", ""]
 

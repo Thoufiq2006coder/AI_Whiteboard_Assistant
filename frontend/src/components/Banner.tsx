@@ -17,7 +17,7 @@ const STYLES: Record<BannerVariant, string> = {
 export function Banner({ variant, children }: Props) {
   return (
     <div
-      role="alert"
+      role={variant === 'red' ? 'alert' : 'status'}
       className={`flex gap-2 items-start px-4 py-3 rounded-xl border text-sm leading-relaxed mb-3 ${STYLES[variant]}`}
     >
       {children}

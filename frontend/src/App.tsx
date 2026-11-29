@@ -1,88 +1,144 @@
 // App.tsx – Main application orchestrator
-// State-driven single-page app: upload → processing → notes/qa
+// State-driven single-page app: upload → processing → notes / qa / about
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { UploadScreen } from './components/UploadScreen';
 import { ProcessingScreen } from './components/ProcessingScreen';
 import { NotesScreen } from './components/NotesScreen';
 import { QAScreen } from './components/QAScreen';
+import { AboutScreen } from './components/AboutScreen';
+import { ConfirmReplaceModal } from './components/ConfirmReplaceModal';
 import { Banner } from './components/Banner';
-import type { Step } from './components/StepChecklist';
-import { extractNotes, checkHealth } from './api/client';
-import { persistNotes, loadPersistedNotes, notesStats } from './lib/utils';
+import { extractNotes, checkHealth, exportNotes } from './api/client';
+import { notesStats } from './lib/utils';
+import {
+  loadNotesFromStorage,
+  saveNotesToStorage,
+  loadChatFromStorage,
+  saveChatToStorage,
+  loadImageFromStorage,
+  saveImageToStorage,
+  clearAllBoardStorage,
+} from './lib/storage';
 import type { ExtractedNotes, ChatMessage, AppScreen } from './types';
 
-// Failure-state screens that need their own full-page UI
-type FailureKind =
-  | 'backend_unreachable'
-  | 'missing_key'
-  | null;
+type FailureKind = 'backend_unreachable' | 'missing_key' | null;
+type ScreenState = AppScreen | 'about';
 
-const INITIAL_STEPS: Step[] = [
-  { label: 'Image uploaded', status: 'pending' },
-  { label: 'Extracting content', status: 'pending' },
-  { label: 'Organizing notes', status: 'pending' },
-  { label: 'Preparing Q&A', status: 'pending' },
-];
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 export default function App() {
-  // ---- Global app state ----
-  const [screen, setScreen] = useState<AppScreen>('upload');
-  const [activeTab, setActiveTab] = useState<'notes' | 'qa'>('notes');
+  const [notes, setNotes] = useState<ExtractedNotes | null>(() => loadNotesFromStorage());
+  const [screen, setScreen] = useState<ScreenState>(() => (loadNotesFromStorage() ? 'notes' : 'upload'));
   const [failure, setFailure] = useState<FailureKind>(null);
   const [healthChecked, setHealthChecked] = useState(false);
 
-  // ---- Notes & image state ----
-  const [notes, setNotes] = useState<ExtractedNotes | null>(() => loadPersistedNotes());
-  const [savedNotes, setSavedNotes] = useState<ExtractedNotes | null>(null);
   const [imageB64, setImageB64] = useState<string | null>(null);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  const [chatHistory, setChatHistory] = useState<ChatMessage[]>(() => loadChatFromStorage());
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
-  // ---- Processing state ----
-  const [steps, setSteps] = useState<Step[]>(INITIAL_STEPS);
+  // Autosave indicator state
+  const [saveStatus, setSaveStatus] = useState<'saving' | 'saved' | 'error'>('saved');
+  const [lastSavedTime, setLastSavedTime] = useState<string>('');
+  const isFirstRender = useRef(true);
+
+  // Confirmation modal when replacing an existing board
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
+
+  // Processing state
+  const [processStage, setProcessStage] = useState<'uploading' | 'reading'>('uploading');
   const [processError, setProcessError] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-    // ---- Health check on mount ----
+  // Load persisted board image from IndexedDB on mount
   useEffect(() => {
-    const ctrl = new AbortController();
-    checkHealth(ctrl.signal)
-      .then((h) => {
-        setHealthChecked(true);
-        setFailure(h.key_configured ? null : 'missing_key');
-      })
-      .catch((err) => {
-        if (err?.name === 'AbortError') return; // cancelled by StrictMode cleanup, not a real failure
-        setHealthChecked(true);
-        setFailure('backend_unreachable');
-      });
-    return () => ctrl.abort();
+    loadImageFromStorage().then((b64) => {
+      if (b64) setImageB64(b64);
+    });
   }, []);
 
-  // ---- Helpers ----
-  const setStep = (idx: number, status: Step['status']) => {
-    setSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, status } : s)));
-  };
+  // Health check on mount (ignores AbortError from StrictMode double-mount)
+  useEffect(() => {
+    let stopped = false;
+    let attempts = 0;
+    const ctrl = new AbortController();
 
-  const resetToUpload = () => {
+    const attempt = async () => {
+      if (stopped) return;
+      attempts += 1;
+      try {
+        const h = await checkHealth(ctrl.signal);
+        if (stopped) return;
+        setHealthChecked(true);
+        setFailure(h.key_configured ? null : 'missing_key');
+      } catch (err: unknown) {
+        if ((err as Error)?.name === 'AbortError') return;
+        if (attempts < 5) {
+          window.setTimeout(attempt, 500);
+        } else if (!stopped) {
+          setHealthChecked(true);
+          setFailure('backend_unreachable');
+        }
+      }
+    };
+
+    attempt();
+    return () => { stopped = true; ctrl.abort(); };
+  }, []);
+
+  // Debounced autosave (~400ms) for notes
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    if (notes === null) return;
+
+    setSaveStatus('saving');
+    const timer = window.setTimeout(() => {
+      const ok = saveNotesToStorage(notes);
+      if (ok) {
+        setSaveStatus('saved');
+        setLastSavedTime(formatTime(new Date()));
+      } else {
+        setSaveStatus('error');
+        setStorageWarning('Browser storage is full or unavailable. Changes are kept in memory only.');
+      }
+    }, 400);
+
+    return () => window.clearTimeout(timer);
+  }, [notes]);
+
+  // Persist chatHistory whenever it changes
+  const handleHistoryChange = useCallback((history: ChatMessage[]) => {
+    setChatHistory(history);
+    const ok = saveChatToStorage(history);
+    if (!ok) {
+      setStorageWarning('Could not save chat history to browser storage.');
+    }
+  }, []);
+
+  const resetToUpload = async () => {
     abortRef.current?.abort();
+    await clearAllBoardStorage();
+    setNotes(null);
+    setImageB64(null);
+    setChatHistory([]);
     setScreen('upload');
-    setSteps(INITIAL_STEPS);
+    setProcessStage('uploading');
     setProcessError(null);
     setPendingFile(null);
+    setConfirmReplaceOpen(false);
   };
 
   const startExtraction = async (file: File) => {
     setPendingFile(file);
     setProcessError(null);
-    setSteps([
-      { label: 'Image uploaded', status: 'done' },      // validated client-side
-      { label: 'Extracting content', status: 'active' },
-      { label: 'Organizing notes', status: 'pending' },
-      { label: 'Preparing Q&A', status: 'pending' },
-    ]);
+    setProcessStage('reading');
     setScreen('processing');
 
     abortRef.current?.abort();
@@ -91,25 +147,22 @@ export default function App() {
 
     try {
       const result = await extractNotes(file, ctrl.signal);
-
-      setStep(1, 'done');
-      setStep(2, 'active');
-
-      // Organize (synchronous, happens fast)
       const extracted = result.notes;
-      setStep(2, 'done');
-      setStep(3, 'active');
 
-      // Setup Q&A context
       setNotes(extracted);
-      setSavedNotes(null);
       setImageB64(result.image_b64);
       setChatHistory([]);
-      persistNotes(extracted);
-      setStep(3, 'done');
+      saveNotesToStorage(extracted);
+      saveChatToStorage([]);
+      const imgSaved = await saveImageToStorage(result.image_b64);
+      if (!imgSaved) {
+        setStorageWarning('Board photo could not be cached in browser storage; refreshing may lose the photo.');
+      } else {
+        setStorageWarning(null);
+      }
+      setSaveStatus('saved');
+      setLastSavedTime(formatTime(new Date()));
 
-      // Navigate to notes review
-      setActiveTab('notes');
       setScreen('notes');
     } catch (err: unknown) {
       if ((err as Error).name === 'AbortError') return;
@@ -118,32 +171,25 @@ export default function App() {
     }
   };
 
-  const handleExtract = (file: File) => {
-    startExtraction(file);
-  };
-
   const handleCancel = () => {
     abortRef.current?.abort();
-    resetToUpload();
+    setScreen('upload');
+    setProcessStage('uploading');
+    setProcessError(null);
+    setPendingFile(null);
   };
 
   const handleRetryExtraction = () => {
     if (pendingFile) startExtraction(pendingFile);
   };
 
-  const handleSave = (updated: ExtractedNotes) => {
-    setSavedNotes(updated);
-    setNotes(updated);
-    persistNotes(updated);
+  const requestNewBoard = () => {
+    if (notes !== null) {
+      setConfirmReplaceOpen(true);
+    } else {
+      resetToUpload();
+    }
   };
-
-  const handleSaveAndAsk = (updated: ExtractedNotes) => {
-    handleSave(updated);
-    setActiveTab('qa');
-  };
-
-  // ---- Sidebar nav ----
-  const sidebarNav: 'upload' | 'notes' = screen === 'upload' || screen === 'processing' ? 'upload' : 'notes';
 
   // ---- Failure screens ----
   if (!healthChecked) {
@@ -161,11 +207,10 @@ export default function App() {
           <div className="text-4xl mb-4">🔌</div>
           <h1 className="font-bold text-lg text-text mb-2">Cannot reach the BoardWise server</h1>
           <p className="text-sm text-text-secondary mb-4">
-            Make sure the backend is running. Open a terminal and run:
+            Make sure the backend is running. From the project root, run:
           </p>
           <code className="block bg-surface border border-border rounded-lg px-4 py-3 text-xs text-left font-mono mb-5 select-all">
-            cd backend<br />
-            uvicorn main:app --reload --port 8000
+            npm run dev
           </code>
           <button
             onClick={() => { setFailure(null); setHealthChecked(false); window.location.reload(); }}
@@ -215,7 +260,7 @@ export default function App() {
             <li>Save the file and restart the backend server</li>
           </ol>
           <div className="bg-surface border border-border rounded-lg px-4 py-3 text-xs font-mono mb-5">
-            GOOGLE_API_KEY=AIzaSy…your_key_here
+            GOOGLE_API_KEY=your_api_key
           </div>
           <button
             onClick={() => { setFailure(null); setHealthChecked(false); window.location.reload(); }}
@@ -228,138 +273,91 @@ export default function App() {
     );
   }
 
-  // ---- Computed values for notes/qa screens ----
-  const activeNotes = savedNotes ?? notes;
-  const hasUnsavedEdits = savedNotes !== null && notes !== null && savedNotes !== notes;
-  const { needsReview: unconfirmedCount } = activeNotes ? notesStats(activeNotes) : { needsReview: 0 };
+  const { needsReview: unconfirmedCount } = notes ? notesStats(notes) : { needsReview: 0 };
 
-  // ---- Main layout ----
   return (
-    <div className="flex min-h-screen bg-surface">
-      {/* Sidebar */}
+    <div className="h-screen overflow-hidden flex flex-col lg:flex-row bg-surface">
       <Sidebar
-        currentNav={sidebarNav}
+        currentScreen={screen}
         hasNotes={notes !== null}
-        onNav={(nav) => {
-          if (nav === 'upload') {
-            resetToUpload();
-          } else if (nav === 'notes' && notes) {
-            setScreen('notes');
-            setActiveTab('notes');
+        onNav={(dest) => {
+          if (dest === 'upload') {
+            requestNewBoard();
+          } else if (dest === 'about') {
+            setScreen('about');
+          } else if (notes) {
+            setScreen(dest);
           }
         }}
+        onNewBoard={requestNewBoard}
       />
 
-      {/* Main content */}
-      <main className="flex-1 min-w-0">
-        {/* Upload screen */}
+      <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        {storageWarning && (
+          <div className="px-4 pt-2 flex-shrink-0">
+            <Banner variant="amber">
+              <span>{storageWarning}</span>
+            </Banner>
+          </div>
+        )}
+
         {screen === 'upload' && (
-          <UploadScreen onExtract={handleExtract} />
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <UploadScreen onExtract={startExtraction} />
+          </div>
         )}
 
-        {/* Processing screen */}
         {screen === 'processing' && (
-          <ProcessingScreen
-            steps={steps}
-            error={processError}
-            onCancel={handleCancel}
-            onRetry={handleRetryExtraction}
-            onDifferentPhoto={resetToUpload}
-          />
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <ProcessingScreen
+              stage={processStage}
+              error={processError}
+              onCancel={handleCancel}
+              onRetry={handleRetryExtraction}
+              onDifferentPhoto={handleCancel}
+            />
+          </div>
         )}
 
-        {/* Notes / Q&A workspace */}
-        {(screen === 'notes' || screen === 'qa') && notes && (
-          <div className="flex flex-col h-screen">
-            {/* Tab bar */}
-            <div className="flex items-center justify-between border-b border-border bg-white px-6 py-3 flex-shrink-0">
-              <div className="flex gap-1">
-                <TabButton
-                  active={activeTab === 'notes'}
-                  onClick={() => { setScreen('notes'); setActiveTab('notes'); }}
-                >
-                  📝 Notes
-                </TabButton>
-                <TabButton
-                  active={activeTab === 'qa'}
-                  onClick={() => { setScreen('qa'); setActiveTab('qa'); }}
-                >
-                  💬 Q&amp;A
-                </TabButton>
-              </div>
-              {/* New board button */}
-              <button
-                onClick={() => {
-                  persistNotes(null);
-                  setNotes(null);
-                  setSavedNotes(null);
-                  setImageB64(null);
-                  setChatHistory([]);
-                  resetToUpload();
-                }}
-                className="text-xs text-text-secondary hover:text-text border border-border rounded-lg px-3 py-1.5 transition-colors"
-              >
-                + New board
-              </button>
-            </div>
+        {screen === 'about' && (
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <AboutScreen />
+          </div>
+        )}
 
-            {/* Notes tab */}
-            {activeTab === 'notes' && (
-              <div className="flex-1 overflow-hidden">
-                <NotesScreen
-                  notes={notes}
-                  imageB64={imageB64 ?? ''}
-                  onNotesChange={setNotes}
-                  onSave={handleSave}
-                  onSaveAndAsk={(updated) => {
-                    handleSaveAndAsk(updated);
-                    setScreen('qa');
-                    setActiveTab('qa');
-                  }}
-                />
-              </div>
-            )}
+        {screen === 'notes' && notes && (
+          <div className="flex-1 min-h-0 overflow-hidden">
+            <NotesScreen
+              notes={notes}
+              imageB64={imageB64 ?? ''}
+              saveStatus={saveStatus}
+              lastSavedTime={lastSavedTime}
+              onNotesChange={setNotes}
+              onContinueToQA={() => setScreen('qa')}
+            />
+          </div>
+        )}
 
-            {/* Q&A tab */}
-            {activeTab === 'qa' && activeNotes && (
-              <div className="flex-1 overflow-hidden flex flex-col">
-                <QAScreen
-                  notes={activeNotes}
-                  imageB64={imageB64}
-                  chatHistory={chatHistory}
-                  onHistoryChange={setChatHistory}
-                  hasUnsavedEdits={hasUnsavedEdits}
-                  unconfirmedCount={unconfirmedCount}
-                />
-              </div>
-            )}
+        {screen === 'qa' && notes && (
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            <QAScreen
+              notes={notes}
+              imageB64={imageB64}
+              chatHistory={chatHistory}
+              onHistoryChange={handleHistoryChange}
+              unconfirmedCount={unconfirmedCount}
+              onBackToNotes={() => setScreen('notes')}
+            />
           </div>
         )}
       </main>
-    </div>
-  );
-}
 
-function TabButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-        active
-          ? 'bg-primary text-white'
-          : 'text-text-secondary hover:text-text hover:bg-surface'
-      }`}
-      aria-current={active ? 'page' : undefined}
-    >
-      {children}
-    </button>
+      <ConfirmReplaceModal
+        open={confirmReplaceOpen}
+        onCancel={() => setConfirmReplaceOpen(false)}
+        onDownload={() => { if (notes) exportNotes(notes).catch(() => {}); }}
+        onReplace={resetToUpload}
+      />
+    </div>
   );
 }

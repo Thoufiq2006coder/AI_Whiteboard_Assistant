@@ -1,7 +1,9 @@
 """Pydantic data models for structured Gemini responses in BoardWise AI."""
 
-from typing import List, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+QAResponseType = Literal["smalltalk", "board", "related_concept", "off_topic"]
 
 
 def normalize_level(value) -> str:
@@ -54,10 +56,35 @@ class ExtractionOutput(_Leveled):
 
 class QAOutput(_Leveled):
     """Structured response for grounded student questions."""
-    answer: str = Field(description="Clear, concise answer grounded strictly on the whiteboard notes.")
+    response_type: QAResponseType = Field(
+        default="board",
+        description="One of: 'smalltalk', 'board', 'related_concept', 'off_topic'.",
+    )
+    answer: str = Field(description="Clear, concise answer.")
     confidence: str = Field(description="'High', 'Medium', or 'Low'. Do not invent numbers.")
-    answerable_from_board: bool = Field(description="True if the board content can answer the question.")
-    missing_context: Optional[str] = Field(default=None, description="If unanswerable, what is missing.")
+    answerable_from_board: bool = Field(description="True if the board content can answer the question (or for smalltalk).")
+    missing_context: Optional[str] = Field(default=None, description="If unanswerable from board, what is missing.")
     evidence: List[str] = Field(default_factory=list, description="Board elements supporting the answer.")
     reasoning_steps: List[str] = Field(default_factory=list, description="1-3 short deduction steps.")
-    how_to_verify: str = Field(description="A short tip on where to verify this on the board.")
+    how_to_verify: Optional[str] = Field(default=None, description="A short tip on where to verify this on the board.")
+
+    @field_validator("response_type", mode="before")
+    @classmethod
+    def _norm_response_type(cls, v):
+        text = str(v or "").strip().lower()
+        if text in ("smalltalk", "board", "related_concept", "off_topic"):
+            return text
+        return "board"
+
+    @model_validator(mode="after")
+    def _enforce_consistency(self):
+        if self.response_type == "smalltalk":
+            self.answerable_from_board = True
+            self.missing_context = None
+            self.evidence = []
+            self.reasoning_steps = []
+            self.how_to_verify = None
+        elif self.response_type in ("related_concept", "off_topic") or not self.answerable_from_board:
+            if self.confidence == "High":
+                self.confidence = "Medium"
+        return self

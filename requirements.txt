@@ -1,5 +1,0 @@
-streamlit>=1.50
-google-genai>=1.0
-pillow
-pydantic>=2
-python-dotenv

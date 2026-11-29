@@ -1,4 +1,4 @@
-"""Unit tests for BoardWise AI (no real network / API calls).  Run:  python tests/test_parsing.py"""
+"""Unit tests for BoardWise AI (no real network / API calls).  Run: python -m pytest backend/tests"""
 
 import sys
 from pathlib import Path
@@ -8,12 +8,12 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import AI_Whiteboard_Assistant.config
-import AI_Whiteboard_Assistant.gemini_service as gs
+import config
+import gemini_service as gs
 from google.genai import errors as genai_errors
-from AI_Whiteboard_Assistant.schemas import ExtractionOutput, NoteItem, QAOutput, TermItem, normalize_level
+from schemas import ExtractionOutput, NoteItem, QAOutput, TermItem, normalize_level
 
-KEY = "AIzaSyDUMMYKEYFORTESTING123456789"
+KEY = "DUMMY_KEY_FOR_TESTING_123456789"
 
 
 def api_error(code, msg="x"):

@@ -19,7 +19,7 @@ import gemini_service as gs
 from google.genai import errors as genai_errors
 from schemas import ExtractionOutput, NoteItem, QAOutput, TermItem, normalize_level
 
-KEY = "AIzaSyDUMMYKEYFORTESTING123456789"
+KEY = "DUMMY_KEY_FOR_TESTING_123456789"
 
 
 # ---------------------------------------------------------------- Helpers
@@ -222,3 +222,86 @@ def test_health_returns_key_configured_false_when_placeholder(monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "PASTE_YOUR_KEY_HERE")
     key = config.get_api_key()
     assert not config.is_api_key_valid(key)
+
+
+# ---------------------------------------------------------------- Q&A response_type tests
+def test_qa_smalltalk_clears_board_metadata():
+    out = QAOutput(
+        response_type="smalltalk",
+        answer="Hi! Upload or review your whiteboard notes and ask me anything about them.",
+        confidence="High",
+        answerable_from_board=False,
+        missing_context="something",
+        evidence=["ev"],
+        reasoning_steps=["step"],
+        how_to_verify="check",
+    )
+    assert out.response_type == "smalltalk"
+    assert out.answerable_from_board is True
+    assert out.missing_context is None
+    assert out.evidence == []
+    assert out.reasoning_steps == []
+    assert out.how_to_verify is None
+
+
+def test_qa_related_concept_caps_confidence_and_accepts_no_verify():
+    out = QAOutput(
+        response_type="related_concept",
+        answer="The board writes $x(t) = A\\cos(\\omega t + \\phi)$. Cosine is used because at $t=0$ the mass starts at maximum displacement.",
+        confidence="High",
+        answerable_from_board=False,
+    )
+    assert out.response_type == "related_concept"
+    assert out.confidence == "Medium"  # capped from High since not on board
+    assert out.how_to_verify is None
+
+
+def test_qa_off_topic_caps_confidence():
+    out = QAOutput(
+        response_type="off_topic",
+        answer="I can only help with this whiteboard. Try asking about the equations on the board.",
+        confidence="High",
+        answerable_from_board=False,
+    )
+    assert out.confidence == "Medium"
+
+
+def test_answer_whiteboard_question_handles_all_response_types(monkeypatch):
+    reset_cache()
+    gs._MODEL_CACHE[KEY] = ["gemini-a-flash"]
+    captured_prompts = []
+
+    def make_fake(resp_obj):
+        def fake_gen(client, model, contents, cfg):
+            captured_prompts.append(contents[-1])
+            return SimpleNamespace(parsed=resp_obj, text="")
+        return fake_gen
+
+    # 1. smalltalk
+    monkeypatch.setattr(gs, "_generate", make_fake(QAOutput(
+        response_type="smalltalk", answer="Hello! How can I help with your board?",
+        confidence="High", answerable_from_board=True,
+    )))
+    res, _ = gs.answer_whiteboard_question("hi", "# SHM", None, KEY)
+    assert res.response_type == "smalltalk"
+    assert "smalltalk" in captured_prompts[-1]
+
+    # 2. related_concept
+    monkeypatch.setattr(gs, "_generate", make_fake(QAOutput(
+        response_type="related_concept",
+        answer="The board shows $x(t) = A\\cos(\\omega t + \\phi)$. Cosine is used when $x(0) = A$.",
+        confidence="High", answerable_from_board=False,
+    )))
+    res, _ = gs.answer_whiteboard_question("why are we not using sin here?", "# SHM", None, KEY)
+    assert res.response_type == "related_concept"
+    assert res.confidence == "Medium"
+
+    # 3. off_topic
+    monkeypatch.setattr(gs, "_generate", make_fake(QAOutput(
+        response_type="off_topic",
+        answer="I can only help with this whiteboard on SHM. Try asking what $\\omega$ represents.",
+        confidence="Low", answerable_from_board=False,
+    )))
+    res, _ = gs.answer_whiteboard_question("what is the capital of France?", "# SHM", None, KEY)
+    assert res.response_type == "off_topic"
+    assert res.confidence == "Low"

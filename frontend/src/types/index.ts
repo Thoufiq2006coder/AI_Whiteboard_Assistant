@@ -1,6 +1,7 @@
 // Shared TypeScript types for BoardWise AI
 
 export type Confidence = 'High' | 'Medium' | 'Low';
+export type QAResponseType = 'smalltalk' | 'board' | 'related_concept' | 'off_topic';
 
 export interface NoteItem {
   content: string;
@@ -29,13 +30,14 @@ export interface ExtractedNotes {
 }
 
 export interface QAAnswer {
+  response_type?: QAResponseType;
   answer: string;
   confidence: Confidence;
   answerable_from_board: boolean;
   missing_context?: string | null;
   evidence: string[];
   reasoning_steps: string[];
-  how_to_verify: string;
+  how_to_verify?: string | null;
   model_used?: string;
 }
 
@@ -49,12 +51,13 @@ export interface ChatMessage {
   content: string;
   error?: string;
   // assistant-only fields
+  response_type?: QAResponseType;
   confidence?: Confidence;
   answerable_from_board?: boolean;
   missing_context?: string | null;
   evidence?: string[];
   reasoning_steps?: string[];
-  how_to_verify?: string;
+  how_to_verify?: string | null;
   feedback?: 'helpful' | 'not_helpful';
 }
 

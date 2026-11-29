@@ -3,12 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently \"npm run backend\" \"npm run frontend\" --names \"backend,frontend\" --prefix-colors \"blue,green\"",
-    "backend": "cd backend && .venv\\Scripts\\python.exe -m uvicorn main:app --reload --port 8000",
+    "dev": "concurrently \"node scripts/run-backend.mjs\" \"npm run frontend\" --names \"backend,frontend\" --prefix-colors \"blue,green\"",
+    "backend": "node scripts/run-backend.mjs",
     "frontend": "cd frontend && npm run dev",
     "install:frontend": "cd frontend && npm install",
     "build": "cd frontend && npm run build",
-    "typecheck": "cd frontend && npm run typecheck"
+    "typecheck": "cd frontend && npm run typecheck",
+    "test": "cd frontend && npm run test && cd ../backend && python -m pytest tests -q"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

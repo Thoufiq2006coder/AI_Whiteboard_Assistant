@@ -3,6 +3,7 @@ uvicorn[standard]
 python-multipart
 google-genai
 pillow
+pillow-heif
 pydantic
 python-dotenv
 pytest
