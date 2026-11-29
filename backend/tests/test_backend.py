@@ -10,12 +10,14 @@ from typing import Any
 
 import pytest
 from PIL import Image
+from fastapi.testclient import TestClient
 
 # Make backend packages importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config
 import gemini_service as gs
+import main
 from google.genai import errors as genai_errors
 from schemas import ExtractionOutput, NoteItem, QAOutput, TermItem, normalize_level
 
@@ -213,6 +215,68 @@ def test_markdown_no_unverified_tag_without_flag():
     d = gs.extraction_to_dict(_extraction())
     md = gs.format_notes_to_markdown(d, mark_unverified=False)
     assert "unverified" not in md
+
+
+@pytest.mark.parametrize(("latex", "expected"), [
+    (r"x(t) = A\cos(\omega t + \phi)", "x(t) = A cos(ω t + φ)"),
+    (r"\alpha \beta \gamma \delta \epsilon \varepsilon \zeta \eta", "α β γ δ ε ε ζ η"),
+    (r"\theta \vartheta \iota \kappa \lambda \mu \nu \xi", "θ ϑ ι κ λ μ ν ξ"),
+    (r"\pi \rho \sigma \tau \upsilon \phi \varphi \chi \psi \omega", "π ρ σ τ υ φ φ χ ψ ω"),
+    (r"\Gamma \Delta \Theta \Lambda \Xi \Pi \Sigma \Phi \Psi \Omega", "Γ Δ Θ Λ Ξ Π Σ Φ Ψ Ω"),
+    (r"\times \cdot \pm \mp \div \leq \geq \neq \approx \equiv", "× · ± ∓ ÷ ≤ ≥ ≠ ≈ ≡"),
+    (r"\propto \infty \partial \nabla \int \sum \prod", "∝ ∞ ∂ ∇ ∫ ∑ ∏"),
+    (r"\rightarrow \leftarrow \Rightarrow \to \in \angle \perp \parallel", "→ ← ⇒ → ∈ ∠ ⊥ ∥"),
+    (r"\cos \sin \tan \log \ln \exp \lim", "cos sin tan log ln exp lim"),
+    (r"\sqrt{x}", "√(x)"),
+    (r"\degree", "°"),
+    (r"x^2 + x^3 + x^n + x^{2}", "x² + x³ + xⁿ + x²"),
+    (r"x_0 + x_1 + x_{max}", "x₀ + x₁ + xₘₐₓ"),
+    (r"\frac{a}{b}", "(a)/(b)"),
+    (r"\frac{a+b}{c}", "(a+b)/(c)"),
+    (r"\left(x\right) \, \text{hello} \mathrm{m} \mathbf{v}", "(x) hello m v"),
+    (r"\vec{x}", "x⃗"),
+    (r"\unknown{a}", "unknowna"),
+])
+def test_latex_to_unicode(latex, expected):
+    assert gs.latex_to_unicode(latex) == expected
+
+
+def test_plain_text_formatter_converts_math_in_every_section():
+    text = gs.format_notes_to_text({
+        "title": "Physics",
+        "equations": [{"content": r"x(t) = A\cos(\omega t + \phi)", "confidence": "High"}],
+        "key_terms": [{"term": r"\omega", "definition": r"\text{angular frequency}", "confidence": "High"}],
+        "diagram_notes": [{"content": r"\sqrt{x^2}", "confidence": "High"}],
+        "other_notes": [{"content": r"\vec{x}", "confidence": "High"}],
+    })
+
+    assert "A cos(ω t + φ)" in text
+    assert "ω: angular frequency" in text
+    assert "√(x²)" in text
+    assert "x⃗" in text
+    assert "\\" not in text
+
+
+def test_export_returns_plain_text_file():
+    client = TestClient(main.app)
+    response = client.post("/api/export", json={
+        "notes": {
+            "title": "SHM",
+            "equations": [{"content": "x(t) = A\\cos(\\omega t + \\phi)", "confidence": "High"}],
+            "key_terms": [{"term": "A", "definition": "Amplitude", "confidence": "Medium", "is_confirmed": False}],
+            "diagram_notes": [],
+            "other_notes": [],
+        },
+    })
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.headers["content-disposition"].endswith('filename="shm.txt"')
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    assert "A cos(ω t + φ)" in response.text
+    assert "#" not in response.text
+    assert "**" not in response.text
+    assert "$$" not in response.text
 
 
 # ---------------------------------------------------------------- health endpoint (mock FastAPI)

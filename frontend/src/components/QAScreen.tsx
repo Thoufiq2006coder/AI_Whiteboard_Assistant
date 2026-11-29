@@ -120,12 +120,12 @@ export function QAScreen({
     try {
       await exportNotes(notes);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Could not download Markdown file.');
+      setExportError(err instanceof Error ? err.message : 'Could not download text file.');
     }
   };
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 max-w-3xl mx-auto px-4 pt-3 pb-4 w-full">
+    <div className="flex flex-col flex-1 min-h-0 max-w-3xl mx-auto px-4 pt-3 pb-4 w-full overflow-hidden">
       {/* Fixed top bar */}
       <div className="flex-shrink-0 space-y-2 mb-2">
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -143,9 +143,9 @@ export function QAScreen({
             <button
               onClick={handleExport}
               className="flex items-center gap-1 text-xs text-primary hover:text-primary-hover font-medium transition-colors"
-              aria-label="Download notes as Markdown"
+              aria-label="Download notes as plain text"
             >
-              <Download className="w-3.5 h-3.5" /> Download notes (.md)
+              <Download className="w-3.5 h-3.5" /> Download notes (.txt)
             </button>
             <button
               onClick={() => onHistoryChange([])}
@@ -208,6 +208,7 @@ export function QAScreen({
         className="flex-1 min-h-0 overflow-y-auto pr-1 py-2"
         aria-live="polite"
         aria-label="Chat history"
+        data-testid="chat-message-list"
       >
         {chatHistory.length === 0 && !loading && (
           <div className="text-center py-10 px-4">

@@ -73,7 +73,7 @@ export function NotesScreen({
     try {
       await exportNotes(notes);
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Could not download Markdown file.');
+      setExportError(err instanceof Error ? err.message : 'Could not download text file.');
     } finally {
       setExporting(false);
     }
@@ -81,9 +81,9 @@ export function NotesScreen({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* LEFT: photo column */}
-        <div className="lg:w-[42%] flex-shrink-0 px-4 sm:px-6 pt-5 pb-4 lg:pb-6 lg:overflow-hidden flex flex-col">
+        <div className="lg:w-[42%] flex-shrink-0 min-h-0 max-h-[45%] lg:max-h-none px-4 sm:px-6 pt-5 pb-4 lg:pb-6 overflow-hidden flex flex-col">
           {imageB64 ? (
             <img
               src={`data:image/jpeg;base64,${imageB64}`}
@@ -125,7 +125,7 @@ export function NotesScreen({
         </div>
 
         {/* RIGHT: scrollable notes column */}
-        <div className="flex-1 min-w-0 px-4 sm:px-6 pt-2 lg:pt-5 pb-6 lg:overflow-y-auto">
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto px-4 sm:px-6 pt-2 lg:pt-5 pb-6" data-testid="notes-scroll-area">
           {exportError && (
             <Banner variant="red">
               <span>{exportError}</span>
@@ -156,10 +156,10 @@ export function NotesScreen({
               onClick={handleExport}
               disabled={exporting}
               className="flex items-center gap-1.5 text-xs bg-white border border-border rounded-lg px-3 py-1.5 text-primary hover:bg-surface font-medium transition-colors disabled:opacity-50"
-              aria-label="Download notes as Markdown"
+              aria-label="Download notes as plain text"
             >
               <Download className="w-3.5 h-3.5" />
-              {exporting ? 'Downloading…' : 'Download notes (.md)'}
+              {exporting ? 'Downloading…' : 'Download notes (.txt)'}
             </button>
           </div>
 

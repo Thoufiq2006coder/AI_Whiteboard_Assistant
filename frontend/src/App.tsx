@@ -194,7 +194,7 @@ export default function App() {
   // ---- Failure screens ----
   if (!healthChecked) {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center">
+      <div className="h-screen h-dvh overflow-hidden bg-surface flex items-center justify-center">
         <div className="text-text-secondary text-sm">Connecting to BoardWise server…</div>
       </div>
     );
@@ -202,7 +202,7 @@ export default function App() {
 
   if (failure === 'backend_unreachable') {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center px-6">
+      <div className="h-screen h-dvh overflow-hidden bg-surface flex items-center justify-center px-6">
         <div className="bg-white border border-border rounded-card shadow-card max-w-md w-full p-8 text-center">
           <div className="text-4xl mb-4">🔌</div>
           <h1 className="font-bold text-lg text-text mb-2">Cannot reach the BoardWise server</h1>
@@ -225,7 +225,7 @@ export default function App() {
 
   if (failure === 'missing_key') {
     return (
-      <div className="min-h-screen bg-surface flex items-center justify-center px-6">
+      <div className="h-screen h-dvh overflow-hidden bg-surface flex items-center justify-center px-6">
         <div className="bg-white border border-border rounded-card shadow-card max-w-lg w-full p-8">
           <div className="text-4xl mb-4 text-center">🔑</div>
           <h1 className="font-bold text-lg text-text mb-2 text-center">API key needed</h1>
@@ -276,7 +276,7 @@ export default function App() {
   const { needsReview: unconfirmedCount } = notes ? notesStats(notes) : { needsReview: 0 };
 
   return (
-    <div className="h-screen overflow-hidden flex flex-col lg:flex-row bg-surface">
+    <div className="h-screen h-dvh overflow-hidden flex flex-col lg:flex-row bg-surface">
       <Sidebar
         currentScreen={screen}
         hasNotes={notes !== null}
@@ -302,7 +302,7 @@ export default function App() {
         )}
 
         {screen === 'upload' && (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto" data-testid="screen-scroll-area">
             <UploadScreen onExtract={startExtraction} />
           </div>
         )}
@@ -320,13 +320,13 @@ export default function App() {
         )}
 
         {screen === 'about' && (
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 overflow-y-auto" data-testid="screen-scroll-area">
             <AboutScreen />
           </div>
         )}
 
         {screen === 'notes' && notes && (
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <NotesScreen
               notes={notes}
               imageB64={imageB64 ?? ''}

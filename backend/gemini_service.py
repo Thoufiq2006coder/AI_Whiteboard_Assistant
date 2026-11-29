@@ -5,6 +5,7 @@ Reused from the Streamlit version with adaptations for the FastAPI backend.
 import io
 import os
 import time
+from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageOps
@@ -352,6 +353,169 @@ def iter_items(notes: Dict[str, Any]):
 
 def needs_review(item: Dict[str, Any]) -> bool:
     return item.get("confidence") in ("Medium", "Low") and not item.get("is_confirmed")
+
+
+_LATEX_SYMBOLS = {
+    "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε",
+    "varepsilon": "ε", "zeta": "ζ", "eta": "η", "theta": "θ", "vartheta": "ϑ",
+    "iota": "ι", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ",
+    "pi": "π", "rho": "ρ", "sigma": "σ", "tau": "τ", "upsilon": "υ", "phi": "φ",
+    "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ", "Xi": "Ξ",
+    "Pi": "Π", "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+    "times": "×", "cdot": "·", "pm": "±", "mp": "∓", "div": "÷",
+    "leq": "≤", "geq": "≥", "neq": "≠", "approx": "≈", "equiv": "≡",
+    "propto": "∝", "infty": "∞", "partial": "∂", "nabla": "∇", "int": "∫",
+    "sum": "∑", "prod": "∏", "degree": "°", "rightarrow": "→", "leftarrow": "←",
+    "Rightarrow": "⇒", "to": "→", "in": "∈", "angle": "∠", "perp": "⊥",
+    "parallel": "∥",
+}
+_LATEX_FUNCTIONS = {"cos", "sin", "tan", "log", "ln", "exp", "lim"}
+_SUPERSCRIPTS = dict(zip("0123456789+-=()in", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁱⁿ"))
+_SUBSCRIPTS = dict(zip("0123456789aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+
+
+def _read_latex_argument(source: str, index: int) -> Tuple[str, int]:
+    while index < len(source) and source[index].isspace():
+        index += 1
+    if index >= len(source):
+        return "", index
+    if source[index] == "{":
+        start = index + 1
+        depth = 1
+        index += 1
+        while index < len(source) and depth:
+            if source[index] == "{":
+                depth += 1
+            elif source[index] == "}":
+                depth -= 1
+            index += 1
+        return source[start:index - 1], index
+    if source[index] == "\\":
+        end = index + 1
+        if end < len(source) and source[end].isalpha():
+            end += 1
+            while end < len(source) and source[end].isalpha():
+                end += 1
+        else:
+            end = min(len(source), end + 1)
+        return source[index:end], end
+    return source[index], index + 1
+
+
+def _format_script(value: str, replacements: Dict[str, str], marker: str) -> str:
+    if value and all(char in replacements for char in value):
+        return "".join(replacements[char] for char in value)
+    return f"{marker}({value})"
+
+
+def latex_to_unicode(latex: str) -> str:
+    """Converts common LaTeX math notation into readable Unicode plain text."""
+    output: List[str] = []
+    index = 0
+    while index < len(latex):
+        char = latex[index]
+        if char == "\\":
+            if index + 1 >= len(latex):
+                index += 1
+                continue
+            if latex[index + 1] == "\\":
+                output.append(" ")
+                index += 2
+                continue
+            end = index + 1
+            if latex[end].isalpha():
+                end += 1
+                while end < len(latex) and latex[end].isalpha():
+                    end += 1
+                command = latex[index + 1:end]
+            else:
+                command = latex[end]
+                end += 1
+
+            if command in {"frac", "sqrt"}:
+                first, next_index = _read_latex_argument(latex, end)
+                first = latex_to_unicode(first)
+                if command == "sqrt":
+                    output.append(f"√({first})")
+                    index = next_index
+                else:
+                    second, index = _read_latex_argument(latex, next_index)
+                    output.append(f"({first})/({latex_to_unicode(second)})")
+            elif command in {"text", "mathrm", "mathbf", "operatorname"}:
+                value, index = _read_latex_argument(latex, end)
+                output.append(latex_to_unicode(value))
+            elif command == "vec":
+                value, index = _read_latex_argument(latex, end)
+                output.append(f"{latex_to_unicode(value)}⃗")
+            elif command in {"left", "right"}:
+                index = end
+            elif command in {",", ";", ":", "!", " "}:
+                output.append(" ")
+                index = end
+            elif command in _LATEX_FUNCTIONS:
+                if output and output[-1] and output[-1][-1].isalnum():
+                    output.append(" ")
+                output.append(command)
+                index = end
+            else:
+                output.append(_LATEX_SYMBOLS.get(command, command))
+                index = end
+            continue
+        if char in "^_":
+            value, index = _read_latex_argument(latex, index + 1)
+            value = latex_to_unicode(value)
+            replacements = _SUPERSCRIPTS if char == "^" else _SUBSCRIPTS
+            output.append(_format_script(value, replacements, char))
+            continue
+        if char in "{}":
+            index += 1
+            continue
+        output.append(char)
+        index += 1
+
+    return " ".join("".join(output).replace("\\", "").replace("{", "").replace("}", "").split())
+
+
+def format_notes_to_text(notes: Dict[str, Any], mark_unverified: bool = True) -> str:
+    """Formats notes as readable plain text, optionally tagging unconfirmed Medium/Low items."""
+    def clean(value: Any) -> str:
+        text = str(value or "").strip()
+        for marker in ("**", "`", "#", "$"):
+            text = text.replace(marker, "")
+        return " ".join(latex_to_unicode(text).split())
+
+    def suffix(item: Dict[str, Any]) -> str:
+        return " [unverified]" if mark_unverified and needs_review(item) else ""
+
+    title = clean(notes.get("title") or "Whiteboard Notes") or "Whiteboard Notes"
+    lines = [title, "=" * max(3, len(title)), date.today().isoformat(), ""]
+
+    sections = (
+        ("EQUATIONS", "equations"),
+        ("KEY TERMS & DEFINITIONS", "key_terms"),
+        ("DIAGRAMS", "diagram_notes"),
+        ("OTHER NOTES", "other_notes"),
+    )
+    for heading, key in sections:
+        lines.extend((heading, "-" * len(heading)))
+        items = notes.get(key) or []
+        if key == "equations":
+            for index, item in enumerate(items, start=1):
+                content = clean(item.get("content", ""))
+                lines.append(f"{index}. {content}{suffix(item)}")
+        elif key == "key_terms":
+            for item in items:
+                term = clean(item.get("term", ""))
+                definition = clean(item.get("definition", ""))
+                lines.append(f"- {term}: {definition}{suffix(item)}")
+        else:
+            for item in items:
+                content = clean(item.get("content", ""))
+                lines.append(f"- {content}{suffix(item)}")
+        lines.append("")
+
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def notes_stats(notes: Dict[str, Any]) -> Tuple[int, int, int]:

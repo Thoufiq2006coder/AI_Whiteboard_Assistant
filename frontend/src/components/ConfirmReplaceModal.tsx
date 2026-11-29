@@ -45,7 +45,7 @@ export function ConfirmReplaceModal({ open, onCancel, onDownload, onReplace }: P
             className="flex items-center gap-1.5 border border-border bg-white hover:bg-surface text-primary px-4 py-2 rounded-lg text-sm font-medium transition-colors"
           >
             <Download className="w-4 h-4" />
-            Download .md
+            Download notes (.txt)
           </button>
           <button
             onClick={onReplace}

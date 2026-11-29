@@ -74,7 +74,7 @@ export async function exportNotes(notes: ExtractedNotes, markUnverified = true):
     throw new Error('Export failed');
   }
   const blob = await res.blob();
-  const filename = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'whiteboard_notes.md';
+  const filename = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'whiteboard_notes.txt';
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

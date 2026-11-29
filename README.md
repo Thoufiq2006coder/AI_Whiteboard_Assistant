@@ -1,6 +1,6 @@
 # BoardWise AI
 
-BoardWise AI is an AI whiteboard companion for students. It extracts structured notes from a classroom whiteboard photo, lets the student review and confirm those notes, and answers questions using both the reviewed notes and the board image.
+BoardWise AI is an AI whiteboard companion for students. It extracts structured notes from a classroom whiteboard photo, lets the student review and confirm those notes, downloads them as a plain text `.txt` file, and answers questions using both the reviewed notes and the board image.
 
 ## Prerequisites
 
@@ -66,6 +66,8 @@ cd frontend
 npm run typecheck
 npm run build
 npm run test
+npx playwright install chromium
+npm run test:e2e
 cd ../backend
 python -m pytest tests -q
 ```

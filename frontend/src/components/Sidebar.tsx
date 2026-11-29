@@ -44,7 +44,7 @@ export function Sidebar({ currentScreen, hasNotes, onNav, onNewBoard }: Props) {
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Main navigation">
+      <nav className="flex-1 overflow-hidden px-3 py-4 space-y-1" aria-label="Main navigation">
         <NavItem
           icon={<Upload className="w-4 h-4" />}
           label="Upload"

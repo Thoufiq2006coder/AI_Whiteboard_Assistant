@@ -4,7 +4,7 @@ Endpoints:
   GET  /api/health      – returns {ok, key_configured}
   POST /api/extract     – multipart image upload → structured notes JSON
   POST /api/ask         – {question, notes, image_b64?, history} → grounded answer JSON
-  POST /api/export      – {notes} → Markdown file download
+  POST /api/export      – {notes} → plain text file download
 """
 
 import base64
@@ -154,8 +154,8 @@ class ExportRequest(BaseModel):
 @app.post("/api/export")
 def export_notes(req: ExportRequest):
     import re
-    md = gemini_service.format_notes_to_markdown(req.notes, mark_unverified=req.mark_unverified)
+    text = gemini_service.format_notes_to_text(req.notes, mark_unverified=req.mark_unverified)
     title = req.notes.get("title") or "whiteboard_notes"
     safe = re.sub(r"[^A-Za-z0-9]+", "_", title).strip("_").lower() or "whiteboard_notes"
-    return Response(content=md.encode("utf-8"), media_type="text/markdown",
-                    headers={"Content-Disposition": f'attachment; filename="{safe}.md"'})
+    return Response(content=text.encode("utf-8-sig"), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}.txt"'})
